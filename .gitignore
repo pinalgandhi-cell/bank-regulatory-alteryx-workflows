@@ -1,0 +1,18 @@
+# Alteryx temp files
+*.yxdb
+*.yxwz
+*.bak
+
+# Output files (never commit actual regulatory data)
+Output/
+*.xlsx
+*.csv
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Credentials (should never be committed)
+*.cred
+*.key
+*.pem

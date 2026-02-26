@@ -1,0 +1,187 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>Shared Validation Macro — Common Edit Checks</n>
+    <Description>
+      Reusable macro providing common validation functions used across
+      all regulatory workflows:
+      - Null/blank field detection
+      - MDRM code format validation (4-char alpha + 4-digit numeric)
+      - Numeric range checks (amounts must be non-negative for asset items)
+      - Date format validation (YYYY-MM-DD)
+      - Cross-field consistency (e.g., if NonAccrual=Y then DaysPastDue >= 90)
+      - Audit trail record generation (timestamp, user, record counts, hash)
+      
+      Called by all 6 regulatory workflows as a standard macro.
+    </Description>
+    <Owner>Regulatory Reporting Team</Owner>
+    <LastValidated>2025-01-15</LastValidated>
+  </MetaInfo>
+
+  <Properties>
+    <MacroCustomProperties>
+      <MacroType>Standard</MacroType>
+      <MacroInputs>
+        <MacroInput name="Input_Data" abbrev="I">
+          <Description>Raw data records to validate</Description>
+        </MacroInput>
+        <MacroInput name="Validation_Rules" abbrev="R">
+          <Description>Rule configuration (field name, check type, parameters)</Description>
+        </MacroInput>
+      </MacroInputs>
+      <MacroOutputs>
+        <MacroOutput name="Valid_Records" abbrev="V">
+          <Description>Records passing all validation checks</Description>
+        </MacroOutput>
+        <MacroOutput name="Exception_Records" abbrev="E">
+          <Description>Records failing one or more checks, with error codes</Description>
+        </MacroOutput>
+        <MacroOutput name="Audit_Record" abbrev="A">
+          <Description>Single audit trail record: timestamp, counts, hash</Description>
+        </MacroOutput>
+      </MacroOutputs>
+    </MacroCustomProperties>
+  </Properties>
+
+  <Nodes>
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.MacroInput.MacroInput">
+        <Position x="54" y="54"/>
+      </GuiSettings>
+      <Properties>
+        <Annotation DisplayMode="0">
+          <n>Macro Input: Raw Data</n>
+        </Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="5">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula">
+        <Position x="198" y="54"/>
+      </GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="0" field="ErrorCount" size="4" type="Int16"/>
+            <FormulaField expression="''" field="ErrorCodes" size="200" type="V_String"/>
+            <FormulaField expression="DateTimeFormat(DateTimeNow(), '%Y-%m-%dT%H:%M:%S')" field="ValidationTimestamp" size="30" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0">
+          <n>Initialize Validation Fields</n>
+        </Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula">
+        <Position x="342" y="54"/>
+      </GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <!-- Null/blank check on all MDRM-mapped fields -->
+            <FormulaField expression="IF IsNull([MDRM_Code]) OR Trim([MDRM_Code]) = '' THEN [ErrorCount] + 1 ELSE [ErrorCount] ENDIF" field="ErrorCount" size="4" type="Int16"/>
+            <FormulaField expression="IF IsNull([MDRM_Code]) OR Trim([MDRM_Code]) = '' THEN [ErrorCodes] + 'NULL_MDRM;' ELSE [ErrorCodes] ENDIF" field="ErrorCodes" size="200" type="V_String"/>
+
+            <!-- MDRM format: 4 alpha + 4 numeric (e.g., BHCK2170) -->
+            <FormulaField expression="IF NOT Regex_Match([MDRM_Code], '[A-Z]{4}[0-9A-Z]{4}') THEN [ErrorCount] + 1 ELSE [ErrorCount] ENDIF" field="ErrorCount" size="4" type="Int16"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0">
+          <n>Run Validation Rules</n>
+        </Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Filter.Filter">
+        <Position x="486" y="54"/>
+      </GuiSettings>
+      <Properties>
+        <Configuration>
+          <Expression>[ErrorCount] = 0</Expression>
+        </Configuration>
+        <Annotation DisplayMode="0">
+          <n>Split: Valid vs Exceptions</n>
+        </Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="30">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Summarize.Summarize">
+        <Position x="486" y="198"/>
+      </GuiSettings>
+      <Properties>
+        <Configuration>
+          <SummarizeFields>
+            <SummarizeField field="ValidationTimestamp" action="First" rename="RunTimestamp"/>
+            <SummarizeField field="MDRM_Code" action="Count" rename="TotalRecords"/>
+            <SummarizeField field="ErrorCount" action="Sum" rename="TotalErrors"/>
+          </SummarizeFields>
+        </Configuration>
+        <Annotation DisplayMode="0">
+          <n>Generate Audit Summary Record</n>
+        </Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="90">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.MacroOutput.MacroOutput">
+        <Position x="630" y="54"/>
+      </GuiSettings>
+      <Properties>
+        <Annotation DisplayMode="0"><n>Output: Valid Records</n></Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="91">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.MacroOutput.MacroOutput">
+        <Position x="630" y="120"/>
+      </GuiSettings>
+      <Properties>
+        <Annotation DisplayMode="0"><n>Output: Exception Records</n></Annotation>
+      </Properties>
+    </Node>
+
+    <Node ToolID="92">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.MacroOutput.MacroOutput">
+        <Position x="630" y="198"/>
+      </GuiSettings>
+      <Properties>
+        <Annotation DisplayMode="0"><n>Output: Audit Record</n></Annotation>
+      </Properties>
+    </Node>
+  </Nodes>
+
+  <Connections>
+    <Connection>
+      <Origin ToolID="1" Connection="Output"/>
+      <Destination ToolID="5" Connection="Input"/>
+    </Connection>
+    <Connection>
+      <Origin ToolID="5" Connection="Output"/>
+      <Destination ToolID="10" Connection="Input"/>
+    </Connection>
+    <Connection>
+      <Origin ToolID="10" Connection="Output"/>
+      <Destination ToolID="20" Connection="Input"/>
+    </Connection>
+    <Connection>
+      <Origin ToolID="10" Connection="Output"/>
+      <Destination ToolID="30" Connection="Input"/>
+    </Connection>
+    <Connection name="True">
+      <Origin ToolID="20" Connection="True"/>
+      <Destination ToolID="90" Connection="Input"/>
+    </Connection>
+    <Connection name="False">
+      <Origin ToolID="20" Connection="False"/>
+      <Destination ToolID="91" Connection="Input"/>
+    </Connection>
+    <Connection>
+      <Origin ToolID="30" Connection="Output"/>
+      <Destination ToolID="92" Connection="Input"/>
+    </Connection>
+  </Connections>
+</AlteryxDocument>

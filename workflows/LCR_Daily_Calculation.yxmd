@@ -1,0 +1,158 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>Liquidity Coverage Ratio (LCR) — Daily Calculation</n>
+    <Description>
+      Computes daily LCR per Basel III / Regulation WW (12 CFR 249).
+      LCR = HQLA / Total Net Cash Outflows over 30-day stress period.
+      Classifies HQLA by Level (1, 2A, 2B), applies haircuts, calculates
+      inflow/outflow run-off rates, validates minimum 100% threshold.
+    </Description>
+    <Regulator>OCC / Federal Reserve</Regulator>
+    <Frequency>Daily</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>TreasurySystem, SecuritiesPortfolio_DB, DepositsSystem</DataSources>
+    <LastValidated>2025-01-20</LastValidated>
+    <Owner>Treasury &amp; Liquidity Risk</Owner>
+    <ComplianceRef>12 CFR 249 (Regulation WW) / FR 2052a</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>TreasurySystem</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:TreasurySystem__</ConnectionString></Connection>
+        <Connection><n>SecuritiesPortfolio_DB</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:SecuritiesPortfolio_DB__</ConnectionString></Connection>
+        <Connection><n>DepositsSystem</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:DepositsSystem__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: Securities Portfolio (HQLA) -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:SecuritiesPortfolio_DB__</ConnectionString>
+            <Query>SELECT s.SecurityID, s.CUSIP, s.SecurityType, s.IssuerType, s.CreditRating, s.MarketValue, s.Encumbered_Flag, s.CentralBankEligible, s.AsOfDate FROM dbo.vw_SecuritiesPortfolio_Daily s WHERE s.AsOfDate='{BusinessDate}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Securities (HQLA)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Cash Outflows -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:DepositsSystem__</ConnectionString>
+            <Query>SELECT d.ProductCategory, d.CounterpartyType, d.InsuredFlag, d.OperationalDepositFlag, d.StableDepositFlag, d.Balance, d.AsOfDate FROM dbo.vw_CashOutflows_LCR d WHERE d.AsOfDate='{BusinessDate}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Cash Outflows</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Cash Inflows -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:TreasurySystem__</ConnectionString>
+            <Query>SELECT i.InstrumentType, i.CounterpartyType, i.ContractualInflow, i.DaysToMaturity, i.PerformingFlag, i.AsOfDate FROM dbo.vw_CashInflows_LCR i WHERE i.AsOfDate='{BusinessDate}' AND i.DaysToMaturity&lt;=30</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Cash Inflows (30d)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- CLASSIFY: HQLA Levels & Haircuts -->
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="270" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF [Encumbered_Flag]=1 THEN 'EXCLUDED' ELSEIF [IssuerType]='US_TREASURY' OR [IssuerType]='CENTRAL_BANK' THEN 'Level1' ELSEIF [IssuerType]='GSE' AND [CreditRating]>='AA-' THEN 'Level2A' ELSEIF [SecurityType]='CORPORATE_BOND' AND [CreditRating]>='BBB-' THEN 'Level2B' ELSE 'NON_HQLA' ENDIF" field="HQLA_Level" size="15" type="V_String"/>
+            <FormulaField expression="IF [HQLA_Level]='Level1' THEN 0 ELSEIF [HQLA_Level]='Level2A' THEN 0.15 ELSEIF [HQLA_Level]='Level2B' THEN 0.50 ELSE 1.0 ENDIF" field="Haircut" size="8" type="Double"/>
+            <FormulaField expression="[MarketValue]*(1-[Haircut])" field="HQLA_Adjusted" size="8" type="Double"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Classify HQLA &amp; Apply Haircuts</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- OUTFLOW RUN-OFF RATES -->
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="270" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF [CounterpartyType]='RETAIL' AND [InsuredFlag]=1 AND [StableDepositFlag]=1 THEN 0.03 ELSEIF [CounterpartyType]='RETAIL' AND [InsuredFlag]=1 THEN 0.10 ELSEIF [CounterpartyType]='RETAIL' THEN 0.40 ELSEIF [CounterpartyType]='WHOLESALE' AND [OperationalDepositFlag]=1 THEN 0.25 ELSEIF [CounterpartyType]='WHOLESALE' THEN 1.00 ELSE 1.00 ENDIF" field="RunOff_Rate" size="8" type="Double"/>
+            <FormulaField expression="[Balance]*[RunOff_Rate]" field="StressedOutflow" size="8" type="Double"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Apply Outflow Run-Off Rates</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- LCR CALCULATION -->
+    <Node ToolID="40">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="630" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="[TotalHQLA]/[NetCashOutflows_30Day]*100" field="LCR_Percent" size="8" type="Double"/>
+            <FormulaField expression="IF [LCR_Percent]&lt;100 THEN 'BREACH' ELSEIF [LCR_Percent]&lt;110 THEN 'WARNING' ELSE 'COMPLIANT' ENDIF" field="LCR_Status" size="15" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Calculate LCR</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- OUTPUT: FR 2052a -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="0" OutputOption="CreateNewFile">\\Treasury\LCR\FR2052a\FR2052a_{BusinessDate}.xml</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: FR 2052a</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Dashboard Feed -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File FileFormat="19"><ConnectionString>__EncryptedAlias:RiskDashboard_DB__</ConnectionString><TableName>dbo.LCR_DailyResults</TableName></File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Output: LCR Dashboard</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Breach Alert Email -->
+    <Node ToolID="52">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Email.Email"><Position x="900" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <To>treasury-risk@bank.example.com;cro-office@bank.example.com</To>
+          <Subject>[URGENT] LCR Breach — {BusinessDate}</Subject>
+          <Condition>[LCR_Status]='BREACH'</Condition>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Alert: LCR Breach</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxEmail"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="10" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="2" Connection="Output"/><Destination ToolID="20" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="40" Connection="Output"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="40" Connection="Output"/><Destination ToolID="51" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="40" Connection="Output"/><Destination ToolID="52" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>

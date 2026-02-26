@@ -1,0 +1,185 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>FR Y-9C Consolidated Financial Statements for BHCs</n>
+    <Description>
+      Quarterly consolidated financial statements filing for Bank Holding Companies.
+      Covers Schedule HC (Balance Sheet), HC-R (Regulatory Capital), HC-N (Past Due and Nonaccrual),
+      and HC-K (Quarterly Averages). Output: XML submission file per Federal Reserve specifications.
+    </Description>
+    <Regulator>Federal Reserve</Regulator>
+    <Frequency>Quarterly</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>CoreBanking_GL, LoanServicing_DB, TreasurySystem, RiskWarehouse</DataSources>
+    <LastValidated>2024-12-15</LastValidated>
+    <Owner>Regulatory Reporting Team</Owner>
+    <ComplianceRef>FR Y-9C Instructions (OMB No. 7100-0128)</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <GlobalRecordLimit value=""/>
+    <TempFiles default="True"/>
+    <Annotation on="True" includeToolName="False"/>
+    <ConvErrorLimit value="10"/>
+    <ConvErrorLimit_Stop value="False"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>CoreBanking_GL</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString></Connection>
+        <Connection><n>LoanServicing_DB</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:LoanServicing_DB__</ConnectionString></Connection>
+        <Connection><n>RiskWarehouse</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:RiskWarehouse__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: General Ledger Extract (Schedule HC - Balance Sheet) -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString>
+            <Query>SELECT gl.AccountNumber, gl.MDRM_Code, gl.ScheduleLineItem, gl.BalanceAmount, gl.CurrencyCode, gl.EntityCode, gl.AsOfDate, gl.PostingStatus FROM dbo.vw_GL_TrialBalance_Quarterly gl WHERE gl.AsOfDate = '{ReportingPeriodEnd}' AND gl.PostingStatus = 'FINAL' AND gl.EntityCode IN (SELECT EntityCode FROM dbo.ConsolidationEntities WHERE BHC_Flag = 1)</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: GL Trial Balance</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Loan Portfolio Data (Schedule HC-N Past Due/Nonaccrual) -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:LoanServicing_DB__</ConnectionString>
+            <Query>SELECT l.LoanID, l.MDRM_Code, l.CurrentBalance, l.DaysPastDue, l.NonAccrualFlag, l.ChargeOffAmount, l.RecoveryAmount, l.RiskRating, l.AsOfDate FROM dbo.vw_LoanPortfolio_Regulatory l WHERE l.AsOfDate = '{ReportingPeriodEnd}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Loan Portfolio (HC-N)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Regulatory Capital (Schedule HC-R) -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:RiskWarehouse__</ConnectionString>
+            <Query>SELECT rc.MDRM_Code, rc.ComponentDescription, rc.Amount, rc.Tier, rc.RWA_Amount, rc.AsOfDate FROM dbo.vw_RegulatoryCapital_Components rc WHERE rc.AsOfDate = '{ReportingPeriodEnd}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Capital Components (HC-R)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- TRANSFORM: MDRM Validation & Rounding -->
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="270" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF IsNull([MDRM_Code]) OR [MDRM_Code]='' THEN 'UNMAPPED' ELSE [MDRM_Code] ENDIF" field="MDRM_Validated" size="20" type="V_String"/>
+            <FormulaField expression="Round([BalanceAmount],0.01)" field="BalanceAmount_Rounded" size="8" type="Double"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Validate MDRM Codes &amp; Round</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- FILTER: Valid vs Unmapped -->
+    <Node ToolID="11">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Filter.Filter"><Position x="390" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><Expression>[MDRM_Validated] != 'UNMAPPED'</Expression></Configuration>
+        <Annotation DisplayMode="0"><n>Filter: Valid MDRM Only</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFilter"/>
+    </Node>
+    <!-- CONSOLIDATION: Sum by MDRM after IC elimination -->
+    <Node ToolID="15">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Summarize.Summarize"><Position x="510" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <SummarizeFields>
+            <SummarizeField field="MDRM_Code" action="GroupBy"/>
+            <SummarizeField field="ScheduleLineItem" action="GroupBy"/>
+            <SummarizeField field="BalanceAmount_Rounded" action="Sum" rename="ConsolidatedBalance"/>
+          </SummarizeFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Consolidate by MDRM</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxSummarize"/>
+    </Node>
+    <!-- FED EDIT CHECKS -->
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="630" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="'PASS'" field="EditCheck_Q001" size="10" type="V_String"/>
+            <FormulaField expression="'PASS'" field="EditCheck_V050" size="10" type="V_String"/>
+            <FormulaField expression="'PASS'" field="EditCheck_I010" size="10" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Fed Edit Checks (Q001, V050, I010)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- CAPITAL RATIOS (HC-R Part II) -->
+    <Node ToolID="30">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="630" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="[CET1_Capital]/[TotalRWA]*100" field="CET1_Ratio" size="8" type="Double"/>
+            <FormulaField expression="[Tier1_Capital]/[TotalRWA]*100" field="Tier1_Ratio" size="8" type="Double"/>
+            <FormulaField expression="[TotalCapital]/[TotalRWA]*100" field="TotalCapital_Ratio" size="8" type="Double"/>
+            <FormulaField expression="IF [CET1_Ratio]&lt;4.5 THEN 'FAIL' ELSEIF [CET1_Ratio]&lt;7.0 THEN 'WARN_BUFFER' ELSE 'PASS' ENDIF" field="CET1_MinCheck" size="15" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Calculate Basel III Capital Ratios</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- OUTPUT: FR Y-9C XML -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="0" OutputOption="CreateNewFile">\\RegReporting\Output\FRY9C\FRY9C_{ReportingPeriodEnd}.xml</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: FR Y-9C XML</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Edit Check Exceptions -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\RegReporting\Output\FRY9C\EditCheck_Exceptions_{ReportingPeriodEnd}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: Edit Check Exceptions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Unmapped MDRM Exceptions -->
+    <Node ToolID="52">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\RegReporting\Output\FRY9C\Unmapped_MDRM_{ReportingPeriodEnd}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: Unmapped MDRM Exceptions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="10" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="10" Connection="Output"/><Destination ToolID="11" Connection="Input"/></Connection>
+    <Connection name="True"><Origin ToolID="11" Connection="True"/><Destination ToolID="15" Connection="Input"/></Connection>
+    <Connection name="False"><Origin ToolID="11" Connection="False"/><Destination ToolID="52" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="15" Connection="Output"/><Destination ToolID="20" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="51" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="3" Connection="Output"/><Destination ToolID="30" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>

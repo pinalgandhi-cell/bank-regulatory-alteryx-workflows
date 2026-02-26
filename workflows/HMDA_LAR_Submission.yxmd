@@ -1,0 +1,172 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>HMDA Loan Application Register (LAR) — Annual Submission</n>
+    <Description>
+      Prepares HMDA Regulation C Loan Application Register for CFPB annual submission.
+      Collects loan application/origination data, applies HMDA transformations (rate spread,
+      census tract geocoding, demographic encoding), validates against CFPB edit checks
+      (syntactical, validity, quality, macro), generates pipe-delimited LAR file.
+    </Description>
+    <Regulator>CFPB</Regulator>
+    <Frequency>Annual (March 1 deadline)</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>LOS_System, CoreBanking_Loans, CensusGeocode_API</DataSources>
+    <LastValidated>2025-01-05</LastValidated>
+    <Owner>Fair Lending &amp; CRA Compliance</Owner>
+    <ComplianceRef>Regulation C (12 CFR 1003) / CFPB Filing Instructions</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>LOS_System</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:LOS_System__</ConnectionString></Connection>
+        <Connection><n>CoreBanking_Loans</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:CoreBanking_Loans__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: Loan Applications -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:LOS_System__</ConnectionString>
+            <Query>SELECT los.UniversalLoanID, los.LEI, los.ApplicationDate, los.ActionTaken, los.ActionDate, los.LoanType, los.LoanPurpose, los.LoanAmount, los.InterestRate, los.RateSpread, los.LienStatus, los.PropertyValue, los.DTI_Ratio, los.DenialReason1, los.DenialReason2, los.AUS_System1, los.AUS_Result1 FROM dbo.vw_HMDA_LoanApplications los WHERE YEAR(los.ActionDate)={ReportingYear} AND los.HMDA_Reportable=1</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: HMDA Loan Applications</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Applicant Demographics -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:LOS_System__</ConnectionString>
+            <Query>SELECT d.UniversalLoanID, d.ApplicantEthnicity1, d.ApplicantRace1, d.ApplicantSex, d.ApplicantAge, d.ApplicantCreditScore, d.CoApplicantRace1, d.CoApplicantSex FROM dbo.vw_HMDA_ApplicantDemographics d</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Demographics (Reg C App B)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Property Geography -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:CoreBanking_Loans__</ConnectionString>
+            <Query>SELECT g.UniversalLoanID, g.PropertyState, g.CensusTract, g.CountyCode, g.MSA_MD_Code, g.StateFIPS, g.TractMFI_Pct FROM dbo.vw_HMDA_PropertyGeography g</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Property Geography</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- JOIN: Loan + Demographics -->
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Join.Join"><Position x="270" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration><JoinFields><JoinField LeftField="UniversalLoanID" RightField="UniversalLoanID" JoinType="Inner"/></JoinFields></Configuration>
+        <Annotation DisplayMode="0"><n>Join: Loan + Demographics</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxJoin"/>
+    </Node>
+    <!-- JOIN: + Geography -->
+    <Node ToolID="11">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Join.Join"><Position x="390" y="180"/></GuiSettings>
+      <Properties>
+        <Configuration><JoinFields><JoinField LeftField="UniversalLoanID" RightField="UniversalLoanID" JoinType="Inner"/></JoinFields></Configuration>
+        <Annotation DisplayMode="0"><n>Join: + Geography</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxJoin"/>
+    </Node>
+    <!-- HMDA Code Mappings -->
+    <Node ToolID="15">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="510" y="180"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF [ActionTaken]='ORIGINATED' THEN 1 ELSEIF [ActionTaken]='DENIED' THEN 3 ELSEIF [ActionTaken]='WITHDRAWN' THEN 4 ELSEIF [ActionTaken]='PURCHASED' THEN 6 ELSE 0 ENDIF" field="ActionTaken_Code" size="4" type="Int16"/>
+            <FormulaField expression="IF [LienStatus]=1 AND [RateSpread]>=1.5 THEN ToString(Round([RateSpread],0.01)) ELSEIF [LienStatus]=2 AND [RateSpread]>=3.5 THEN ToString(Round([RateSpread],0.01)) ELSE 'NA' ENDIF" field="RateSpread_Reported" size="10" type="V_String"/>
+            <FormulaField expression="PadLeft([StateFIPS],2,'0')+PadLeft([CountyCode],3,'0')+PadLeft([CensusTract],6,'0')" field="CensusTract_11Digit" size="11" type="String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>HMDA Code Mappings</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- CFPB EDIT CHECKS -->
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="630" y="180"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF IsNull([UniversalLoanID]) OR Length([UniversalLoanID])!=45 THEN 'FAIL_S300' ELSEIF IsNull([LEI]) OR Length([LEI])!=20 THEN 'FAIL_S301' ELSE 'PASS' ENDIF" field="SyntacticalEdit" size="15" type="V_String"/>
+            <FormulaField expression="IF [LoanAmount]&lt;=0 THEN 'FAIL_V600' ELSEIF [ActionTaken_Code]=0 THEN 'FAIL_V601' ELSE 'PASS' ENDIF" field="ValidityEdit" size="15" type="V_String"/>
+            <FormulaField expression="IF [ActionTaken_Code]=3 AND IsNull([DenialReason1]) THEN 'FAIL_Q603' ELSE 'PASS' ENDIF" field="QualityEdit" size="15" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>CFPB Edit Checks (S/V/Q)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- FILTER: Pass vs Fail -->
+    <Node ToolID="21">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Filter.Filter"><Position x="750" y="180"/></GuiSettings>
+      <Properties>
+        <Configuration><Expression>[SyntacticalEdit]='PASS' AND [ValidityEdit]='PASS' AND [QualityEdit]='PASS'</Expression></Configuration>
+        <Annotation DisplayMode="0"><n>Filter: Pass All Edits</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFilter"/>
+    </Node>
+    <!-- OUTPUT: HMDA LAR File -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="1" Delimiter="|" OutputOption="CreateNewFile">\\Compliance\HMDA\HMDA_LAR_{ReportingYear}.txt</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: HMDA LAR (pipe-delimited)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Edit Failures -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\Compliance\HMDA\HMDA_EditFailures_{ReportingYear}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: Edit Failures</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Fair Lending Analysis -->
+    <Node ToolID="52">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File FileFormat="19"><ConnectionString>__EncryptedAlias:FairLending_DB__</ConnectionString><TableName>dbo.HMDA_FairLendingAnalysis</TableName></File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Output: Fair Lending Dataset</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="10" Connection="Left"/></Connection>
+    <Connection><Origin ToolID="2" Connection="Output"/><Destination ToolID="10" Connection="Right"/></Connection>
+    <Connection><Origin ToolID="10" Connection="Output"/><Destination ToolID="11" Connection="Left"/></Connection>
+    <Connection><Origin ToolID="3" Connection="Output"/><Destination ToolID="11" Connection="Right"/></Connection>
+    <Connection><Origin ToolID="11" Connection="Output"/><Destination ToolID="15" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="15" Connection="Output"/><Destination ToolID="20" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="21" Connection="Input"/></Connection>
+    <Connection name="True"><Origin ToolID="21" Connection="True"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection name="True"><Origin ToolID="21" Connection="True"/><Destination ToolID="52" Connection="Input"/></Connection>
+    <Connection name="False"><Origin ToolID="21" Connection="False"/><Destination ToolID="51" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>

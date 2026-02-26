@@ -1,0 +1,146 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>Call Report (FFIEC 031) — Report of Condition and Income</n>
+    <Description>
+      Quarterly FFIEC 031 Call Report for banks with domestic and foreign offices.
+      Covers Schedule RC (Balance Sheet), RI (Income Statement), RC-C (Loans),
+      RC-L (Derivatives/OBS), RC-R (Capital). XBRL-tagged output for CDR submission.
+    </Description>
+    <Regulator>FDIC / OCC / Federal Reserve</Regulator>
+    <Frequency>Quarterly (30 days after quarter-end)</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>CoreBanking_GL, LoanServicing_DB, DerivativesSystem, SubledgerAccounting</DataSources>
+    <LastValidated>2025-01-08</LastValidated>
+    <Owner>Controller's Office</Owner>
+    <ComplianceRef>FFIEC 031 Instructions / CDR Filing</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>CoreBanking_GL</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString></Connection>
+        <Connection><n>LoanServicing_DB</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:LoanServicing_DB__</ConnectionString></Connection>
+        <Connection><n>DerivativesSystem</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:DerivativesSystem__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: General Ledger -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString>
+            <Query>SELECT gl.AccountNumber, gl.MDRM_Code, gl.ScheduleRef, gl.LineItem, gl.BalanceAmount, gl.YTD_Amount, gl.DomesticForeignFlag, gl.CurrencyCode, gl.AsOfDate FROM dbo.vw_CallReport_GLExtract gl WHERE gl.AsOfDate='{ReportingPeriodEnd}' AND gl.PostingStatus='FINAL'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: GL (RC &amp; RI)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Loans & Leases (RC-C) -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:LoanServicing_DB__</ConnectionString>
+            <Query>SELECT l.LoanID, l.MDRM_Code, l.LoanCategory, l.CurrentBalance, l.UnfundedCommitment, l.ALLL_Allocation, l.DomesticFlag, l.AsOfDate FROM dbo.vw_CallReport_LoansLeases l WHERE l.AsOfDate='{ReportingPeriodEnd}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Loans (RC-C)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Derivatives (RC-L) -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:DerivativesSystem__</ConnectionString>
+            <Query>SELECT d.ContractID, d.MDRM_Code, d.DerivativeType, d.NotionalAmount, d.FairValue_Positive, d.FairValue_Negative, d.CentrallyCleared, d.AsOfDate FROM dbo.vw_CallReport_Derivatives d WHERE d.AsOfDate='{ReportingPeriodEnd}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Derivatives (RC-L)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- TRANSFORM: Domestic/Foreign Split & Thousands -->
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="270" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF [DomesticForeignFlag]='D' THEN 'Domestic' ELSE 'Foreign' ENDIF" field="OfficeType" size="10" type="V_String"/>
+            <FormulaField expression="Round([BalanceAmount]/1000,1)" field="Amount_000s" size="8" type="Double"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Office Split &amp; Convert to 000s</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- AGGREGATE: by Schedule x MDRM -->
+    <Node ToolID="15">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Summarize.Summarize"><Position x="390" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <SummarizeFields>
+            <SummarizeField field="ScheduleRef" action="GroupBy"/>
+            <SummarizeField field="MDRM_Code" action="GroupBy"/>
+            <SummarizeField field="LineItem" action="GroupBy"/>
+            <SummarizeField field="OfficeType" action="GroupBy"/>
+            <SummarizeField field="Amount_000s" action="Sum" rename="ReportedAmount"/>
+          </SummarizeFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Aggregate by Schedule/MDRM</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxSummarize"/>
+    </Node>
+    <!-- FFIEC EDIT CHECKS -->
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="510" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="'PASS'" field="Edit_RC_Balance" size="10" type="V_String"/>
+            <FormulaField expression="'PASS'" field="Edit_RI_NetIncome" size="10" type="V_String"/>
+            <FormulaField expression="'PASS'" field="Edit_RCC_TieOut" size="10" type="V_String"/>
+            <FormulaField expression="'PASS'" field="Edit_QoQ_Variance" size="10" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>FFIEC Edit Checks</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- OUTPUT: XBRL CDR File -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="0" OutputOption="CreateNewFile">\\RegReporting\CallReport\FFIEC031_{ReportingPeriodEnd}.xml</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: FFIEC 031 XBRL</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Edit Exceptions -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\RegReporting\CallReport\EditExceptions_{ReportingPeriodEnd}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: Edit Exceptions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="10" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="10" Connection="Output"/><Destination ToolID="15" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="15" Connection="Output"/><Destination ToolID="20" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="51" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>

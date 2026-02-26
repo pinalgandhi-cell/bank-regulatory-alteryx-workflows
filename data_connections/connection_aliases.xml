@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Alteryx Gallery Connection Aliases
+  These are placeholder aliases referenced by all workflows.
+  In production, these resolve to actual ODBC/OleDb connections
+  managed by Alteryx Server/Gallery administrators.
+  
+  SECURITY NOTE: No credentials are stored in this file.
+  All authentication is handled by the Gallery credential vault.
+-->
+<ConnectionAliases>
+  <Alias name="CoreBanking_GL" type="ODBC">
+    <Description>Core banking general ledger — trial balance, chart of accounts</Description>
+    <UsedBy>FR_Y9C, Call_Report, CCAR</UsedBy>
+  </Alias>
+  <Alias name="LoanServicing_DB" type="ODBC">
+    <Description>Loan servicing system — portfolio detail, past due, charge-offs</Description>
+    <UsedBy>FR_Y9C, Call_Report, CCAR, HMDA</UsedBy>
+  </Alias>
+  <Alias name="RiskWarehouse" type="ODBC">
+    <Description>Enterprise risk data warehouse — capital components, RWA, PD/LGD models</Description>
+    <UsedBy>FR_Y9C, CCAR</UsedBy>
+  </Alias>
+  <Alias name="TreasurySystem" type="ODBC">
+    <Description>Treasury management — cash positions, funding, liquidity</Description>
+    <UsedBy>LCR</UsedBy>
+  </Alias>
+  <Alias name="SecuritiesPortfolio_DB" type="ODBC">
+    <Description>Securities portfolio — CUSIP-level holdings, market values</Description>
+    <UsedBy>LCR</UsedBy>
+  </Alias>
+  <Alias name="DepositsSystem" type="ODBC">
+    <Description>Deposits system — product-level balances, insurance status</Description>
+    <UsedBy>LCR</UsedBy>
+  </Alias>
+  <Alias name="TM_AlertEngine" type="ODBC">
+    <Description>Transaction monitoring alert engine — AML/BSA alerts</Description>
+    <UsedBy>SAR</UsedBy>
+  </Alias>
+  <Alias name="KYC_Repository" type="ODBC">
+    <Description>Know Your Customer — CIP/CDD/EDD data, PEP screening</Description>
+    <UsedBy>SAR</UsedBy>
+  </Alias>
+  <Alias name="CoreBanking_Transactions" type="ODBC">
+    <Description>Core banking transaction detail — wires, ACH, cash, checks</Description>
+    <UsedBy>SAR</UsedBy>
+  </Alias>
+  <Alias name="LOS_System" type="ODBC">
+    <Description>Loan Origination System — applications, decisions, demographics</Description>
+    <UsedBy>HMDA</UsedBy>
+  </Alias>
+  <Alias name="DerivativesSystem" type="ODBC">
+    <Description>Derivatives/trading system — notional, fair value, counterparty</Description>
+    <UsedBy>Call_Report</UsedBy>
+  </Alias>
+  <Alias name="SubledgerAccounting" type="ODBC">
+    <Description>Subledger accounting — accruals, deferrals, consolidation entries</Description>
+    <UsedBy>Call_Report</UsedBy>
+  </Alias>
+  <Alias name="RiskDashboard_DB" type="ODBC">
+    <Description>Risk dashboard database — feeds Tableau/Power BI reporting</Description>
+    <UsedBy>LCR, CCAR</UsedBy>
+  </Alias>
+  <Alias name="AuditLog_DB" type="ODBC">
+    <Description>Immutable audit log — SOX compliance, workflow execution metadata</Description>
+    <UsedBy>ALL</UsedBy>
+  </Alias>
+  <Alias name="FairLending_DB" type="ODBC">
+    <Description>Fair lending analysis database — HMDA regression datasets</Description>
+    <UsedBy>HMDA</UsedBy>
+  </Alias>
+</ConnectionAliases>

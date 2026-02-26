@@ -1,0 +1,159 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>CCAR/DFAST Stress Testing — Capital Adequacy</n>
+    <Description>
+      Prepares data for CCAR and DFAST. Applies Federal Reserve supervisory scenarios
+      (baseline, adverse, severely adverse) to loan portfolio, calculates projected losses,
+      PPNR, and capital ratios over 9-quarter planning horizon. Feeds FR Y-14A/Q submissions.
+    </Description>
+    <Regulator>Federal Reserve</Regulator>
+    <Frequency>Annual (April submission)</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>RiskWarehouse, LoanPortfolio_DB, CoreBanking_GL, EconomicScenarios_Feed</DataSources>
+    <LastValidated>2024-11-30</LastValidated>
+    <Owner>Enterprise Risk Management</Owner>
+    <ComplianceRef>12 CFR 252 Subpart E / FR Y-14A/Q</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>RiskWarehouse</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:RiskWarehouse__</ConnectionString></Connection>
+        <Connection><n>LoanPortfolio_DB</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:LoanPortfolio_DB__</ConnectionString></Connection>
+        <Connection><n>CoreBanking_GL</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: Loan-Level Portfolio -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:LoanPortfolio_DB__</ConnectionString>
+            <Query>SELECT l.LoanID, l.Segment, l.ProductType, l.CurrentBalance, l.InterestRate, l.LTV_Ratio, l.BorrowerCreditScore, l.PD_ThroughTheCycle, l.LGD_Estimate, l.EAD_Estimate, l.CollateralType, l.GeographicRegion, l.IndustryCode_NAICS, l.AsOfDate FROM dbo.vw_CCAR_LoanPortfolio l WHERE l.AsOfDate='{AsOfDate}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Loan Portfolio</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Supervisory Scenarios -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:RiskWarehouse__</ConnectionString>
+            <Query>SELECT s.ScenarioName, s.Quarter, s.GDP_Growth, s.UnemploymentRate, s.HPI_Change_Pct, s.BBB_CorporateSpread, s.FedFundsRate, s.Treasury10Y_Yield FROM dbo.vw_CCAR_SupervisoryScenarios s WHERE s.ScenarioYear={StressTestYear} ORDER BY s.ScenarioName, s.Quarter</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Fed Scenarios (Base/Adv/SevAdv)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Starting Capital -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:CoreBanking_GL__</ConnectionString>
+            <Query>SELECT c.CET1_Capital, c.AdditionalTier1, c.Tier2_Capital, c.TotalRWA, c.SCB_Requirement, c.TotalLeverageExposure, c.AsOfDate FROM dbo.vw_CCAR_StartingCapital c WHERE c.AsOfDate='{AsOfDate}'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Starting Capital</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- STRESS LOSS MODEL -->
+    <Node ToolID="20">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="390" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="MIN(1.0,[PD_ThroughTheCycle]*(1+([UnemploymentRate]-4.0)*0.15)*(1+MAX(0,-[GDP_Growth])*0.10))" field="PD_Stressed" size="8" type="Double"/>
+            <FormulaField expression="IF [CollateralType] IN ('RESIDENTIAL_RE','CRE') THEN MIN(1.0,[LGD_Estimate]*(1+MAX(0,-[HPI_Change_Pct])*0.02)) ELSE MIN(1.0,[LGD_Estimate]*(1+[BBB_CorporateSpread]*0.005)) ENDIF" field="LGD_Stressed" size="8" type="Double"/>
+            <FormulaField expression="[EAD_Estimate]*[PD_Stressed]*[LGD_Stressed]" field="ProjectedLoss" size="8" type="Double"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Stress Loss Model (PD/LGD/EAD)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- AGGREGATE: Losses by Segment x Scenario x Quarter -->
+    <Node ToolID="25">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Summarize.Summarize"><Position x="510" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <SummarizeFields>
+            <SummarizeField field="ScenarioName" action="GroupBy"/>
+            <SummarizeField field="Quarter" action="GroupBy"/>
+            <SummarizeField field="Segment" action="GroupBy"/>
+            <SummarizeField field="ProjectedLoss" action="Sum" rename="TotalLoss"/>
+            <SummarizeField field="CurrentBalance" action="Sum" rename="TotalExposure"/>
+            <SummarizeField field="LoanID" action="Count" rename="LoanCount"/>
+          </SummarizeFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Aggregate Losses</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxSummarize"/>
+    </Node>
+    <!-- CAPITAL PROJECTION -->
+    <Node ToolID="30">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="630" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="[CET1_Capital]-[CumulativeLoss]+[PPNR_Cumulative]" field="Projected_CET1" size="8" type="Double"/>
+            <FormulaField expression="[Projected_CET1]/[Projected_RWA]*100" field="CET1_Ratio" size="8" type="Double"/>
+            <FormulaField expression="IF [CET1_Ratio]&lt;4.5 THEN 'HARD_BREACH' ELSEIF [CET1_Ratio]&lt;(4.5+[SCB_Requirement]) THEN 'SCB_BREACH' ELSE 'PASS' ENDIF" field="CapitalAdequacy" size="15" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Project Capital Ratios (9Q)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- OUTPUT: FR Y-14A Summary -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\ERM\CCAR\Y14A_Summary_{StressTestYear}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: FR Y-14A Summary</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Loss Detail -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\ERM\CCAR\LossProjection_{StressTestYear}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: Loss Detail (Board/ALCO)</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Dashboard DB -->
+    <Node ToolID="52">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File FileFormat="19"><ConnectionString>__EncryptedAlias:RiskDashboard_DB__</ConnectionString><TableName>dbo.CCAR_CapitalProjections</TableName></File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Output: Capital Dashboard</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="20" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="20" Connection="Output"/><Destination ToolID="25" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="25" Connection="Output"/><Destination ToolID="30" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="30" Connection="Output"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="30" Connection="Output"/><Destination ToolID="51" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="30" Connection="Output"/><Destination ToolID="52" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>

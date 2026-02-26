@@ -1,0 +1,162 @@
+<?xml version="1.0"?>
+<AlteryxDocument yxmdVer="2023.1">
+  <MetaInfo>
+    <n>SAR Filing Preparation — BSA/AML Compliance</n>
+    <Description>
+      Prepares Suspicious Activity Report (SAR) filing data per FinCEN BSA E-Filing specifications.
+      Aggregates transaction monitoring alerts, enriches with customer KYC data, applies filing
+      thresholds ($5K insider / $25K outsider), validates against FinCEN XML schema,
+      and generates batch submission files. Includes 314(a) list screening.
+    </Description>
+    <Regulator>FinCEN</Regulator>
+    <Frequency>Event-Driven (within 30 days of detection)</Frequency>
+    <RiskTier>Tier1</RiskTier>
+    <DataSources>TM_AlertEngine, KYC_Repository, CoreBanking_Transactions, OFAC_SDN_List</DataSources>
+    <LastValidated>2025-01-10</LastValidated>
+    <Owner>BSA/AML Compliance Unit</Owner>
+    <ComplianceRef>31 CFR 1020.320 / FinCEN SAR Electronic Filing Requirements</ComplianceRef>
+  </MetaInfo>
+  <Events><Enabled value="True"/></Events>
+  <Properties>
+    <Memory default="True"/>
+    <CancelOnError value="True"/>
+    <RuntimeData>
+      <Connections>
+        <Connection><n>TM_AlertEngine</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:TM_AlertEngine__</ConnectionString></Connection>
+        <Connection><n>KYC_Repository</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:KYC_Repository__</ConnectionString></Connection>
+        <Connection><n>CoreBanking_Transactions</n><Type>ODBC</Type><ConnectionString>__EncryptedAlias:CoreBanking_Transactions__</ConnectionString></Connection>
+      </Connections>
+    </RuntimeData>
+  </Properties>
+  <Nodes>
+    <!-- INPUT: Escalated TM Alerts -->
+    <Node ToolID="1">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:TM_AlertEngine__</ConnectionString>
+            <Query>SELECT a.AlertID, a.AlertDate, a.AlertType, a.ScenarioCode, a.CustomerID, a.SuspiciousAmount, a.CumulativeAmount_90Day, a.EscalationStatus, a.AnalystNotes, a.BSA_Officer_Approval FROM dbo.vw_SAR_EscalatedAlerts a WHERE a.EscalationStatus='APPROVED_FOR_FILING' AND a.FilingStatus='PENDING'</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Escalated TM Alerts</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: KYC Subject Data -->
+    <Node ToolID="2">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:KYC_Repository__</ConnectionString>
+            <Query>SELECT k.CustomerID, k.SubjectType, k.FullLegalName, k.TIN_Masked, k.DOB, k.Address_Line1, k.Address_City, k.Address_State, k.Address_Zip, k.Address_Country, k.PEP_Flag, k.CIP_Verified FROM dbo.vw_KYC_SARSubjectInfo k</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: KYC Subject Data</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- INPUT: Suspicious Transactions -->
+    <Node ToolID="3">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileInput.DbFileInput"><Position x="54" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File RecordLimit="" FileFormat="19">
+            <ConnectionString>__EncryptedAlias:CoreBanking_Transactions__</ConnectionString>
+            <Query>SELECT t.TransactionID, t.AlertID, t.TransactionDate, t.TransactionType, t.Amount, t.CounterpartyName, t.CounterpartyBankCountry, t.CashFlag, t.WireFlag FROM dbo.vw_SAR_SuspiciousTransactions t</Query>
+          </File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Input: Suspicious Transactions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileInput"/>
+    </Node>
+    <!-- JOIN: Alert + KYC -->
+    <Node ToolID="10">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Join.Join"><Position x="270" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <JoinFields><JoinField LeftField="CustomerID" RightField="CustomerID" JoinType="Inner"/></JoinFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Join: Alert + KYC</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxJoin"/>
+    </Node>
+    <!-- VALIDATION: Thresholds & Completeness -->
+    <Node ToolID="15">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Formula.Formula"><Position x="390" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <FormulaFields>
+            <FormulaField expression="IF [SubjectType]='INSIDER' THEN IF [SuspiciousAmount]>=5000 THEN 'ABOVE' ELSE 'BELOW' ENDIF ELSE IF [SuspiciousAmount]>=25000 THEN 'ABOVE' ELSE 'BELOW' ENDIF ENDIF" field="ThresholdCheck" size="10" type="V_String"/>
+            <FormulaField expression="IF IsNull([FullLegalName]) OR IsNull([DOB]) THEN 'INCOMPLETE' ELSE 'COMPLETE' ENDIF" field="SubjectCompleteness" size="15" type="V_String"/>
+            <FormulaField expression="IF Length([AnalystNotes])&lt;200 THEN 'TOO_SHORT' ELSE 'OK' ENDIF" field="NarrativeCheck" size="15" type="V_String"/>
+            <FormulaField expression="IF [AlertType] IN ('STRUCTURING','CTR_AVOIDANCE') THEN '31a' ELSEIF [AlertType] IN ('WIRE_FRAUD','CHECK_FRAUD') THEN '31g' ELSE '31z' ENDIF" field="SARActivityType" size="5" type="V_String"/>
+          </FormulaFields>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Validate Thresholds &amp; Completeness</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFormula"/>
+    </Node>
+    <!-- FILTER: Filing-Ready vs Exceptions -->
+    <Node ToolID="16">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.Filter.Filter"><Position x="510" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration><Expression>[ThresholdCheck]='ABOVE' AND [SubjectCompleteness]='COMPLETE' AND [NarrativeCheck]='OK'</Expression></Configuration>
+        <Annotation DisplayMode="0"><n>Filter: Ready vs Exceptions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFilter"/>
+    </Node>
+    <!-- OFAC/314(a) Screening -->
+    <Node ToolID="25">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.FuzzyMatch.FuzzyMatch"><Position x="630" y="120"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <MatchFields><MatchField field="FullLegalName" matchstyle="Jaro" threshold="0.85"/></MatchFields>
+          <MatchThreshold value="85"/>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>OFAC/314(a) Name Screening</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxFuzzyMatch"/>
+    </Node>
+    <!-- OUTPUT: FinCEN SAR XML Batch -->
+    <Node ToolID="50">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="54"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="0" OutputOption="CreateNewFile">\\BSA_Compliance\SAR_Filings\Batch\SAR_Batch_{FilingDate}.xml</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: FinCEN SAR XML</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Filing Exceptions -->
+    <Node ToolID="51">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="198"/></GuiSettings>
+      <Properties>
+        <Configuration><File FileFormat="2" OutputOption="CreateNewFile">\\BSA_Compliance\SAR_Filings\Exceptions\SAR_Exceptions_{FilingDate}.xlsx</File></Configuration>
+        <Annotation DisplayMode="0"><n>Output: SAR Exceptions</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+    <!-- OUTPUT: Audit Log -->
+    <Node ToolID="52">
+      <GuiSettings Plugin="AlteryxBasePluginsGui.DbFileOutput.DbFileOutput"><Position x="900" y="342"/></GuiSettings>
+      <Properties>
+        <Configuration>
+          <File FileFormat="19"><ConnectionString>__EncryptedAlias:AuditLog_DB__</ConnectionString><TableName>dbo.SAR_FilingAuditLog</TableName></File>
+        </Configuration>
+        <Annotation DisplayMode="0"><n>Output: SOX Audit Trail</n></Annotation>
+      </Properties>
+      <EngineSettings EngineDll="AlteryxBasePluginsEngine.dll" EngineDllEntryPoint="AlteryxDbFileOutput"/>
+    </Node>
+  </Nodes>
+  <Connections>
+    <Connection><Origin ToolID="1" Connection="Output"/><Destination ToolID="10" Connection="Left"/></Connection>
+    <Connection><Origin ToolID="2" Connection="Output"/><Destination ToolID="10" Connection="Right"/></Connection>
+    <Connection><Origin ToolID="10" Connection="Output"/><Destination ToolID="15" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="15" Connection="Output"/><Destination ToolID="16" Connection="Input"/></Connection>
+    <Connection name="True"><Origin ToolID="16" Connection="True"/><Destination ToolID="25" Connection="Input"/></Connection>
+    <Connection name="False"><Origin ToolID="16" Connection="False"/><Destination ToolID="51" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="25" Connection="Output"/><Destination ToolID="50" Connection="Input"/></Connection>
+    <Connection><Origin ToolID="25" Connection="Output"/><Destination ToolID="52" Connection="Input"/></Connection>
+  </Connections>
+</AlteryxDocument>
